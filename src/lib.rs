@@ -32,6 +32,8 @@
 
 use std::{collections::BTreeMap, error, fmt};
 
+pub mod packing;
+
 /// A filter type using by mip map geration.
 ///
 /// - `Nearest`: Nearest neighbor filter.
