@@ -32,7 +32,9 @@
 
 use std::{collections::BTreeMap, error, fmt};
 
-pub mod packing;
+pub mod packing_existing;
+pub mod packing_offline;
+pub mod packing_online;
 
 /// A filter type using by mip map geration.
 ///

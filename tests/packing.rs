@@ -1,20 +1,25 @@
-use image_atlas::packing::{RequestRect, solve};
+use rand::{RngExt, SeedableRng};
 
 #[test]
-fn test_packing() {
-    let items = vec![
-        RequestRect { id: 1, width: 10, height: 30 },
-        RequestRect { id: 2, width: 20, height: 20 },
-        RequestRect { id: 3, width: 40, height: 15 },
-        RequestRect { id: 4, width: 15, height: 15 },
-        RequestRect { id: 5, width: 35, height: 35 },
-        RequestRect { id: 6, width: 5,  height: 25 },
-    ];
+fn test_packing_existing() {
+    use image_atlas::packing_existing::{RequestRect, solve};
 
-    let bin_width = 50;
-    let bin_height = 50;
+    let mut rng = rand::rngs::Xoshiro256PlusPlus::seed_from_u64(0);
+    let items = (0..1024)
+        .map(|i| RequestRect {
+            id: i,
+            width: rng.random_range(1..=16),
+            height: rng.random_range(1..=16),
+        })
+        .collect::<Vec<_>>();
 
-    let result_bins = solve(&items, bin_width, bin_height).unwrap();
+    let bin_width = 64;
+    let bin_height = 64;
+    let max_bin_len = 24;
+
+    let start = std::time::Instant::now();
+    let result_bins = solve(&items, bin_width, bin_height, max_bin_len).unwrap();
+    println!("Packing time: {:?}", start.elapsed());
 
     println!("Complete packing. Used bin count: {}", result_bins.len());
     for (i, bin) in result_bins.iter().enumerate() {
@@ -30,6 +35,79 @@ fn test_packing() {
                 rect.transpose,
             );
         }
-        println!("Remaining free rect count: {}", bin.free_rects.len());
+    }
+}
+
+#[test]
+fn test_packing_offline() {
+    use image_atlas::packing_offline::{RequestRect, solve};
+
+    let mut rng = rand::rngs::Xoshiro256PlusPlus::seed_from_u64(0);
+    let items = (0..1024)
+        .map(|i| RequestRect {
+            id: i,
+            width: rng.random_range(1..=16),
+            height: rng.random_range(1..=16),
+        })
+        .collect::<Vec<_>>();
+
+    let bin_width = 64;
+    let bin_height = 64;
+
+    let start = std::time::Instant::now();
+    let result_bins = solve(&items, bin_width, bin_height).unwrap();
+    println!("Packing time: {:?}", start.elapsed());
+
+    println!("Complete packing. Used bin count: {}", result_bins.len());
+    for (i, bin) in result_bins.iter().enumerate() {
+        println!("\n=== Atlas {} ===", i + 1);
+        for rect in &bin.occupied_rects {
+            println!(
+                "Request ID: {} -> Coordinate: ({}, {}), Size: {}x{}, Transpose: {}",
+                rect.id,
+                rect.rect.x,
+                rect.rect.y,
+                rect.rect.width,
+                rect.rect.height,
+                rect.transpose,
+            );
+        }
+    }
+}
+
+#[test]
+fn test_packing_online() {
+    use image_atlas::packing_online::{RequestRect, solve};
+
+    let mut rng = rand::rngs::Xoshiro256PlusPlus::seed_from_u64(0);
+    let items = (0..1024)
+        .map(|i| RequestRect {
+            id: i,
+            width: rng.random_range(1..=16),
+            height: rng.random_range(1..=16),
+        })
+        .collect::<Vec<_>>();
+
+    let bin_width = 64;
+    let bin_height = 64;
+
+    let start = std::time::Instant::now();
+    let result_bins = solve(&items, bin_width, bin_height).unwrap();
+    println!("Packing time: {:?}", start.elapsed());
+
+    println!("Complete packing. Used bin count: {}", result_bins.len());
+    for (i, bin) in result_bins.iter().enumerate() {
+        println!("\n=== Atlas {} ===", i + 1);
+        for rect in &bin.occupied_rects {
+            println!(
+                "Request ID: {} -> Coordinate: ({}, {}), Size: {}x{}, Transpose: {}",
+                rect.id,
+                rect.rect.x,
+                rect.rect.y,
+                rect.rect.width,
+                rect.rect.height,
+                rect.transpose,
+            );
+        }
     }
 }

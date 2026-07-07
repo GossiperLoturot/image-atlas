@@ -1,3 +1,6 @@
+// Offline packing algorithm
+// MAXRECTS-BSSF-BBF-DESCSS (by J. Jylänki, “A Thousand Ways to Pack the Bin - A Practical Approach to Two-Dimensional Rectangle Bin Packing”.)
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RequestRect {
     pub id: usize,
@@ -13,7 +16,7 @@ pub struct Rect {
     pub height: i32,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OccupiedRect {
     pub id: usize,
     pub rect: Rect,
@@ -24,8 +27,8 @@ pub struct OccupiedRect {
 pub struct Bin {
     pub width: i32,
     pub height: i32,
-    pub free_rects: Vec<Rect>,
-    pub _swap: Vec<Rect>,
+    free_rects: Vec<Rect>,
+    _swap: Vec<Rect>,
     pub occupied_rects: Vec<OccupiedRect>,
 }
 
