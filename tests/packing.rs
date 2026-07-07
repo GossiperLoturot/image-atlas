@@ -1,9 +1,8 @@
 use rand::{RngExt, SeedableRng};
+use image_atlas::packing::{RequestRect, solve_existing, solve_offline, solve_online};
 
 #[test]
 fn test_packing_existing() {
-    use image_atlas::packing_existing::{RequestRect, solve};
-
     let mut rng = rand::rngs::Xoshiro256PlusPlus::seed_from_u64(0);
     let items = (0..1024)
         .map(|i| RequestRect {
@@ -18,7 +17,7 @@ fn test_packing_existing() {
     let max_bin_len = 24;
 
     let start = std::time::Instant::now();
-    let result_bins = solve(&items, bin_width, bin_height, max_bin_len).unwrap();
+    let result_bins = solve_existing(&items, bin_width, bin_height, max_bin_len).unwrap();
     println!("Packing time: {:?}", start.elapsed());
 
     println!("Complete packing. Used bin count: {}", result_bins.len());
@@ -40,8 +39,6 @@ fn test_packing_existing() {
 
 #[test]
 fn test_packing_offline() {
-    use image_atlas::packing_offline::{RequestRect, solve};
-
     let mut rng = rand::rngs::Xoshiro256PlusPlus::seed_from_u64(0);
     let items = (0..1024)
         .map(|i| RequestRect {
@@ -55,7 +52,7 @@ fn test_packing_offline() {
     let bin_height = 64;
 
     let start = std::time::Instant::now();
-    let result_bins = solve(&items, bin_width, bin_height).unwrap();
+    let result_bins = solve_offline(&items, bin_width, bin_height, true).unwrap();
     println!("Packing time: {:?}", start.elapsed());
 
     println!("Complete packing. Used bin count: {}", result_bins.len());
@@ -77,8 +74,6 @@ fn test_packing_offline() {
 
 #[test]
 fn test_packing_online() {
-    use image_atlas::packing_online::{RequestRect, solve};
-
     let mut rng = rand::rngs::Xoshiro256PlusPlus::seed_from_u64(0);
     let items = (0..1024)
         .map(|i| RequestRect {
@@ -92,7 +87,7 @@ fn test_packing_online() {
     let bin_height = 64;
 
     let start = std::time::Instant::now();
-    let result_bins = solve(&items, bin_width, bin_height).unwrap();
+    let result_bins = solve_online(&items, bin_width, bin_height, true).unwrap();
     println!("Packing time: {:?}", start.elapsed());
 
     println!("Complete packing. Used bin count: {}", result_bins.len());

@@ -1,0 +1,61 @@
+// Offline packing algorithm
+// existing crate (rectangle-pack)
+
+use super::{RequestRect, Rect, OccupiedRect, Bin};
+
+#[derive(Debug, Clone)]
+struct InternalBin {
+    width: u32,
+    height: u32,
+    occupied_rects: Vec<OccupiedRect>,
+}
+
+impl InternalBin {
+    fn new(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            occupied_rects: vec![],
+        }
+    }
+}
+
+pub fn solve(requests: &[RequestRect], bin_width: u32, bin_height: u32, max_bin_len: usize) -> Option<Vec<Bin>> {
+    let mut rects = rectangle_pack::GroupedRectsToPlace::<_, ()>::new();
+    for (i, entry) in requests.iter().enumerate() {
+        let rect = rectangle_pack::RectToInsert::new(entry.width, entry.height, 1);
+        rects.push_rect(i, None, rect);
+    }
+
+    let mut bins = Vec::new();
+    let mut target_bins = std::collections::BTreeMap::new();
+    for i in 0..max_bin_len {
+        bins.push(InternalBin::new(bin_width, bin_height));
+        target_bins.insert(i, rectangle_pack::TargetBin::new(bin_width, bin_height, 1));
+    }
+
+    let locations = rectangle_pack::pack_rects(
+        &rects,
+        &mut target_bins,
+        &rectangle_pack::volume_heuristic,
+        &rectangle_pack::contains_smallest_box,
+    ).ok()?;
+
+    let mut bin_len = 0;
+    for (&i, &(page, location)) in locations.packed_locations() {
+        bin_len = usize::max(bin_len, page + 1);
+        let rect = Rect {
+            x: location.x(),
+            y: location.y(),
+            width: location.width(),
+            height: location.height(),
+        };
+        bins[page].occupied_rects.push(OccupiedRect { id: i, rect, transpose: false });
+    }
+
+    let bins = bins.into_iter()
+        .take(bin_len)
+        .map(|bin| Bin { width: bin.width, height: bin.height, occupied_rects: bin.occupied_rects })
+        .collect::<Vec<_>>();
+    Some(bins)
+}

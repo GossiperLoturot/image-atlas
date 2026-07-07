@@ -16,7 +16,6 @@
 //! use image_atlas::*;
 //!
 //! let atlas = create_atlas(&AtlasDescriptor {
-//!     max_page_count: 8,
 //!     size: 2048,
 //!     mip: AtlasMipOption::MipWithBlock(AtlasMipFilter::Lanczos3, 32),
 //!     entries: &[AtlasEntry {
@@ -27,14 +26,12 @@
 //! .unwrap();
 //!
 //! let texcoord = &atlas.texcoords[0];
-//! let texture = &atlas.textures[texcoord.page as usize].mip_maps[0];
+//! let texture = &atlas.textures[texcoord.page_id].mip_maps[0];
 //! ```
 
-use std::{collections::BTreeMap, error, fmt};
+use std::{error, fmt};
 
-pub mod packing_existing;
-pub mod packing_offline;
-pub mod packing_online;
+pub mod packing;
 
 /// A filter type using by mip map geration.
 ///
@@ -117,13 +114,11 @@ pub struct AtlasEntry<I: image::GenericImageView> {
 
 /// A texture atlas generation description.
 ///
-/// - `max_page_count`: A maximum output texture count.
 /// - `size`: A texture width and height (same width and height).
 /// - `mip`: A mip map method option.
 /// - `entries`: A input texture entries.
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct AtlasDescriptor<'a, I: image::GenericImageView> {
-    pub max_page_count: u32,
     pub size: u32,
     pub mip: AtlasMipOption,
     pub entries: &'a [AtlasEntry<I>],
@@ -134,7 +129,6 @@ pub struct AtlasDescriptor<'a, I: image::GenericImageView> {
 /// # Errors
 ///
 /// Returns an error if:
-/// - `max_page_count` is zero.
 /// - `size` is not power of two.
 /// - `block_size` is not power of two.
 /// - `entries` is empty.
@@ -148,7 +142,6 @@ pub struct AtlasDescriptor<'a, I: image::GenericImageView> {
 /// use image_atlas::*;
 ///
 /// let atlas = create_atlas(&AtlasDescriptor {
-///     max_page_count: 8,
 ///     size: 2048,
 ///     mip: AtlasMipOption::MipWithBlock(AtlasMipFilter::Lanczos3, 32),
 ///     entries: &[AtlasEntry {
@@ -166,96 +159,68 @@ where
 {
     match desc.mip {
         AtlasMipOption::NoMip => {
-            create_atlas_with_padding(desc.max_page_count, desc.size, 0, desc.entries)
+            create_atlas_with_padding(desc.size, 0, desc.entries)
         }
         AtlasMipOption::NoMipWithPadding(padding) => {
-            create_atlas_with_padding(desc.max_page_count, desc.size, padding, desc.entries)
+            create_atlas_with_padding(desc.size, padding, desc.entries)
         }
         AtlasMipOption::Mip(filter) => {
-            create_atlas_mip_with_padding(desc.max_page_count, desc.size, filter, 0, desc.entries)
+            create_atlas_mip_with_padding(desc.size, filter, 0, desc.entries)
         }
         AtlasMipOption::MipWithPadding(filter, padding) => {
-            create_atlas_mip_with_padding(desc.max_page_count, desc.size, filter, padding, desc.entries)
+            create_atlas_mip_with_padding(desc.size, filter, padding, desc.entries)
         }
         AtlasMipOption::MipWithBlock(filter, block_size) => {
-            create_atlas_mip_with_block(desc.max_page_count, desc.size, filter, block_size, desc.entries)
+            create_atlas_mip_with_block(desc.size, filter, block_size, desc.entries)
         }
     }
 }
 
 #[inline]
-fn create_atlas_with_padding<I>(
-    max_page_count: u32,
-    size: u32,
-    padding: u32,
-    entries: &[AtlasEntry<I>],
-) -> Result<Atlas<I::Pixel>, AtlasError>
+fn create_atlas_with_padding<I>(size: u32, padding: u32, entries: &[AtlasEntry<I>]) -> Result<Atlas<I::Pixel>, AtlasError>
 where
     I: image::GenericImage,
     I::Pixel: 'static,
 {
-    if max_page_count == 0 {
-        return Err(AtlasError::ZeroMaxPageCount);
-    }
-
-    if entries.is_empty() {
-        return Err(AtlasError::ZeroEntry);
-    }
-
-    let mut rects = rectangle_pack::GroupedRectsToPlace::<_, ()>::new();
+    let mut requests = Vec::new();
     for (i, entry) in entries.iter().enumerate() {
-        let rect = rectangle_pack::RectToInsert::new(
-            entry.texture.width() + padding * 2,
-            entry.texture.height() + padding * 2,
-            1,
-        );
-        rects.push_rect(i, None, rect);
+        let request = packing::RequestRect {
+            id: i,
+            width: entry.texture.width() + padding * 2,
+            height: entry.texture.height() + padding * 2,
+        };
+        requests.push(request);
     }
+    let pages = packing::solve_offline(&requests, size, size, false).ok_or(AtlasError::Packing)?;
+    let page_count = pages.len();
+    let packed_locations = pages.into_iter()
+        .enumerate()
+        .flat_map(|(page_id, page)| {
+            page.occupied_rects.into_iter()
+                .map(move |rect| (page_id, rect.id, rect.rect))
+        })
+        .collect::<Vec<_>>();
 
-    let mut target_bins = BTreeMap::new();
-    for i in 0..max_page_count {
-        target_bins.insert(i, rectangle_pack::TargetBin::new(size, size, 1));
-    }
-
-    let locations = rectangle_pack::pack_rects(
-        &rects,
-        &mut target_bins,
-        &rectangle_pack::volume_heuristic,
-        &rectangle_pack::contains_smallest_box,
-    )?;
-
-    let mut page_count = 0;
     let mut texcoords = vec![Texcoord::default(); entries.len()];
-    for (&i, &(page, location)) in locations.packed_locations() {
-        page_count = u32::max(page_count, page + 1);
-
+    for (page_id, rect_id, rect) in &packed_locations {
         let texcoord = Texcoord {
-            page,
-            min_x: location.x() + padding,
-            min_y: location.y() + padding,
-            max_x: location.x() + location.width() - padding,
-            max_y: location.y() + location.height() - padding,
+            page_id: *page_id,
+            min_x: rect.x + padding,
+            min_y: rect.y + padding,
+            max_x: rect.x + rect.width - padding,
+            max_y: rect.y + rect.height - padding,
             size,
         };
-        texcoords[i] = texcoord;
+        texcoords[*rect_id] = texcoord;
     }
 
     let mip_level_count = 1;
-    let mut textures = vec![Texture::new(size, mip_level_count); page_count as usize];
-    for (&i, &(page, location)) in locations.packed_locations() {
-        let entry = &entries[i];
-
-        let src = resample(
-            &entry.texture,
-            entry.mip,
-            padding,
-            padding,
-            location.width(),
-            location.height(),
-        );
-
-        let target = &mut textures[page as usize].mip_maps[0];
-        image::imageops::replace(target, &src, location.x() as i64, location.y() as i64);
+    let mut textures = vec![Texture::new(size, mip_level_count); page_count];
+    for (page_id, rect_id, rect) in &packed_locations {
+        let entry = &entries[*rect_id];
+        let src = resample(&entry.texture, entry.mip, padding, padding, rect.width, rect.height);
+        let target = &mut textures[*page_id].mip_maps[0];
+        image::imageops::replace(target, &src, rect.x as i64, rect.y as i64);
     }
 
     Ok(Atlas {
@@ -269,7 +234,6 @@ where
 
 #[inline]
 fn create_atlas_mip_with_padding<I>(
-    max_page_count: u32,
     size: u32,
     filter: AtlasMipFilter,
     padding: u32,
@@ -279,83 +243,60 @@ where
     I: image::GenericImage,
     I::Pixel: 'static,
 {
-    if max_page_count == 0 {
-        return Err(AtlasError::ZeroMaxPageCount);
-    }
-
     if !size.is_power_of_two() {
         return Err(AtlasError::InvalidSize(size));
     }
 
-    if entries.is_empty() {
-        return Err(AtlasError::ZeroEntry);
-    }
-
-    let mut rects = rectangle_pack::GroupedRectsToPlace::<_, ()>::new();
+    let mut requests = Vec::new();
     for (i, entry) in entries.iter().enumerate() {
-        let rect = rectangle_pack::RectToInsert::new(
-            entry.texture.width() + padding * 2,
-            entry.texture.height() + padding * 2,
-            1,
-        );
-        rects.push_rect(i, None, rect);
+        let request = packing::RequestRect {
+            id: i,
+            width: entry.texture.width() + padding * 2,
+            height: entry.texture.height() + padding * 2,
+        };
+        requests.push(request);
     }
+    let pages = packing::solve_offline(&requests, size, size, false).ok_or(AtlasError::Packing)?;
+    let page_count = pages.len();
+    let packed_locations = pages.into_iter()
+        .enumerate()
+        .flat_map(|(page_id, page)| {
+            page.occupied_rects.into_iter()
+                .map(move |rect| (page_id, rect.id, rect.rect))
+        })
+        .collect::<Vec<_>>();
 
-    let mut target_bins = BTreeMap::new();
-    for i in 0..max_page_count {
-        target_bins.insert(i, rectangle_pack::TargetBin::new(size, size, 1));
-    }
-
-    let locations = rectangle_pack::pack_rects(
-        &rects,
-        &mut target_bins,
-        &rectangle_pack::volume_heuristic,
-        &rectangle_pack::contains_smallest_box,
-    )?;
-
-    let mut page_count = 0;
     let mut texcoords = vec![Texcoord::default(); entries.len()];
-    for (&i, &(page, location)) in locations.packed_locations() {
-        page_count = u32::max(page_count, page + 1);
-
+    for (page_id, rect_id, rect) in &packed_locations {
         let texcoord = Texcoord {
-            page,
-            min_x: location.x() + padding,
-            min_y: location.y() + padding,
-            max_x: location.x() + location.width() - padding,
-            max_y: location.y() + location.height() - padding,
+            page_id: *page_id,
+            min_x: rect.x + padding,
+            min_y: rect.y + padding,
+            max_x: rect.x + rect.width - padding,
+            max_y: rect.y + rect.height - padding,
             size,
         };
-        texcoords[i] = texcoord;
+        texcoords[*rect_id] = texcoord;
     }
 
     let mip_level_count = size.ilog2() + 1;
-    let mut textures = vec![Texture::new(size, mip_level_count); page_count as usize];
-    for (&i, &(page, location)) in locations.packed_locations() {
-        let entry = &entries[i];
-
-        let src = resample(
-            &entry.texture,
-            entry.mip,
-            padding,
-            padding,
-            location.width(),
-            location.height(),
-        );
-
-        let target = &mut textures[page as usize].mip_maps[0];
-        image::imageops::replace(target, &src, location.x() as i64, location.y() as i64);
+    let mut textures = vec![Texture::new(size, mip_level_count); page_count];
+    for (page_id, rect_id, rect) in &packed_locations {
+        let entry = &entries[*rect_id];
+        let src = resample(&entry.texture, entry.mip, padding, padding, rect.width, rect.height);
+        let target = &mut textures[*page_id].mip_maps[0];
+        image::imageops::replace(target, &src, rect.x as i64, rect.y as i64);
     }
 
     for mip_level in 1..mip_level_count {
         let size = size >> mip_level;
 
-        for page in 0..page_count {
-            let src = &textures[page as usize].mip_maps[0];
+        for texture in &mut textures {
+            let src = &texture.mip_maps[0];
 
             let mip_map = image::imageops::resize(src, size, size, filter.into());
 
-            let target = &mut textures[page as usize].mip_maps[mip_level as usize];
+            let target = &mut texture.mip_maps[mip_level as usize];
             image::imageops::replace(target, &mip_map, 0, 0);
         }
     }
@@ -371,7 +312,6 @@ where
 
 #[inline]
 fn create_atlas_mip_with_block<I>(
-    max_page_count: u32,
     size: u32,
     filter: AtlasMipFilter,
     block_size: u32,
@@ -381,10 +321,6 @@ where
     I: image::GenericImage,
     I::Pixel: 'static,
 {
-    if max_page_count == 0 {
-        return Err(AtlasError::ZeroMaxPageCount);
-    }
-
     if !size.is_power_of_two() {
         return Err(AtlasError::InvalidSize(size));
     }
@@ -393,73 +329,56 @@ where
         return Err(AtlasError::InvalidBlockSize(block_size));
     }
 
-    if entries.is_empty() {
-        return Err(AtlasError::ZeroEntry);
-    }
-
     let padding = block_size >> 1;
 
-    let mut rects = rectangle_pack::GroupedRectsToPlace::<_, ()>::new();
+    let mut requests = Vec::new();
     for (i, entry) in entries.iter().enumerate() {
-        let rect = rectangle_pack::RectToInsert::new(
-            ((entry.texture.width() + block_size) as f32 / block_size as f32).ceil() as u32,
-            ((entry.texture.height() + block_size) as f32 / block_size as f32).ceil() as u32,
-            1,
-        );
-        rects.push_rect(i, None, rect);
+        let request = packing::RequestRect {
+            id: i,
+            width: ((entry.texture.width() + block_size) as f32 / block_size as f32).ceil() as u32,
+            height: ((entry.texture.height() + block_size) as f32 / block_size as f32).ceil() as u32,
+        };
+        requests.push(request);
     }
+    let pages = packing::solve_offline(&requests, size, size, false).ok_or(AtlasError::Packing)?;
+    let page_count = pages.len();
+    let packed_locations = pages.into_iter()
+        .enumerate()
+        .flat_map(|(page_id, page)| {
+            page.occupied_rects.into_iter()
+                .map(move |rect| (page_id, rect.id, rect.rect))
+        })
+        .collect::<Vec<_>>();
 
-    let bin_size = size / block_size;
-    let mut target_bins = BTreeMap::new();
-    for i in 0..max_page_count {
-        target_bins.insert(i, rectangle_pack::TargetBin::new(bin_size, bin_size, 1));
-    }
-
-    let locations = rectangle_pack::pack_rects(
-        &rects,
-        &mut target_bins,
-        &rectangle_pack::volume_heuristic,
-        &rectangle_pack::contains_smallest_box,
-    )?;
-
-    let mut page_count = 0;
     let mut texcoords = vec![Texcoord::default(); entries.len()];
-    for (&i, &(page, location)) in locations.packed_locations() {
-        page_count = u32::max(page_count, page + 1);
+    for (page_id, rect_id, rect) in &packed_locations {
+        let texture = &entries[*rect_id].texture;
 
         let texcoord = Texcoord {
-            page,
-            min_x: location.x() * block_size + padding,
-            min_y: location.y() * block_size + padding,
-            max_x: location.x() * block_size + padding + entries[i].texture.width(),
-            max_y: location.y() * block_size + padding + entries[i].texture.height(),
+            page_id: *page_id,
+            min_x: rect.x * block_size + padding,
+            min_y: rect.y * block_size + padding,
+            max_x: rect.x * block_size + padding + texture.width(),
+            max_y: rect.y * block_size + padding + texture.height(),
             size,
         };
-        texcoords[i] = texcoord;
+        texcoords[*rect_id] = texcoord;
     }
 
     let mip_level_count = block_size.ilog2() + 1;
-    let mut textures = vec![Texture::new(size, mip_level_count); page_count as usize];
-    for (&i, &(page, location)) in locations.packed_locations() {
-        let entry = &entries[i];
-
-        let src = resample(
-            &entry.texture,
-            entry.mip,
-            padding,
-            padding,
-            location.width() * block_size,
-            location.height() * block_size,
-        );
+    let mut textures = vec![Texture::new(size, mip_level_count); page_count];
+    for (page_id, rect_id, rect) in &packed_locations {
+        let entry = &entries[*rect_id];
+        let src = resample(&entry.texture, entry.mip, padding, padding, rect.width * block_size, rect.height * block_size);
 
         for mip_level in 0..mip_level_count {
             let width = src.width() >> mip_level;
             let height = src.height() >> mip_level;
             let mip_map = image::imageops::resize(&src, width, height, filter.into());
 
-            let target = &mut textures[page as usize].mip_maps[mip_level as usize];
-            let x = location.x() as i64 * (block_size >> mip_level) as i64;
-            let y = location.y() as i64 * (block_size >> mip_level) as i64;
+            let target = &mut textures[*page_id].mip_maps[mip_level as usize];
+            let x = rect.x as i64 * (block_size >> mip_level) as i64;
+            let y = rect.y as i64 * (block_size >> mip_level) as i64;
             image::imageops::replace(target, &mip_map, x, y);
         }
     }
@@ -491,31 +410,31 @@ where
         AtlasEntryMipOption::Clamp => {
             for x in 0..width {
                 for y in 0..height {
-                    let sx = (x as i32 - shift_x as i32).max(0).min(src.width() as i32 - 1);
-                    let sy = (y as i32 - shift_y as i32).max(0).min(src.height() as i32 - 1);
-                    *target.get_pixel_mut(x, y) = src.get_pixel(sx as u32, sy as u32);
+                    let sx = u32::min(x.saturating_sub(shift_x), src.width() - 1);
+                    let sy = u32::min(y.saturating_sub(shift_y), src.height() - 1);
+                    *target.get_pixel_mut(x, y) = src.get_pixel(sx, sy);
                 }
             }
         }
         AtlasEntryMipOption::Repeat => {
             for x in 0..width {
                 for y in 0..height {
-                    let sx = (x as i32 - shift_x as i32).rem_euclid(src.width() as i32);
-                    let sy = (y as i32 - shift_y as i32).rem_euclid(src.height() as i32);
-                    *target.get_pixel_mut(x, y) = src.get_pixel(sx as u32, sy as u32);
+                    let sx = x.saturating_sub(shift_x).rem_euclid(src.width());
+                    let sy = y.saturating_sub(shift_y).rem_euclid(src.height());
+                    *target.get_pixel_mut(x, y) = src.get_pixel(sx, sy);
                 }
             }
         }
         AtlasEntryMipOption::Mirror => {
             for x in 0..width {
                 for y in 0..height {
-                    let xx = (x as i32 - shift_x as i32).div_euclid(src.width() as i32);
-                    let yy = (y as i32 - shift_y as i32).div_euclid(src.height() as i32);
-                    let mut sx = (x as i32 - shift_x as i32).rem_euclid(src.width() as i32);
-                    let mut sy = (y as i32 - shift_y as i32).rem_euclid(src.height() as i32);
-                    if xx & 1 == 0 { sx = src.width() as i32 - 1 - sx; }
-                    if yy & 1 == 0 { sy = src.height() as i32 - 1 - sy; }
-                    *target.get_pixel_mut(x, y) = src.get_pixel(sx as u32, sy as u32);
+                    let mut sx = x.saturating_sub(shift_x).rem_euclid(src.width());
+                    let mut sy = y.saturating_sub(shift_y).rem_euclid(src.height());
+                    let xx = x.saturating_sub(shift_x).div_euclid(src.width());
+                    let yy = y.saturating_sub(shift_y).div_euclid(src.height());
+                    if xx & 1 == 0 { sx = src.width() - 1 - sx; }
+                    if yy & 1 == 0 { sy = src.height() - 1 - sy; }
+                    *target.get_pixel_mut(x, y) = src.get_pixel(sx, sy);
                 }
             }
         }
@@ -532,7 +451,7 @@ where
 /// - `texcoord`: A vec of texcoord in output texture (same order as `entries`).
 #[derive(Clone, Default)]
 pub struct Atlas<P: image::Pixel> {
-    pub page_count: u32,
+    pub page_count: usize,
     pub size: u32,
     pub mip_level_count: u32,
     pub textures: Vec<Texture<P>>,
@@ -599,7 +518,7 @@ where
 
 /// An element coordinate representing `u32` position.
 ///
-/// - `page`: A page index of texture.
+/// - `page_id`: A page index of texture.
 /// - `min_x`: A minimum x position.
 /// - `min_y`: A minimum y position.
 /// - `max_x`: A maximum x position.
@@ -610,7 +529,7 @@ where
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Texcoord {
-    pub page: u32,
+    pub page_id: usize,
     pub min_x: u32,
     pub min_y: u32,
     pub max_x: u32,
@@ -623,7 +542,7 @@ impl Texcoord {
     #[inline]
     pub fn to_f32(self) -> Texcoord32 {
         Texcoord32 {
-            page: self.page,
+            page_id: self.page_id,
             min_x: self.min_x as f32 / self.size as f32,
             min_y: self.min_y as f32 / self.size as f32,
             max_x: self.max_x as f32 / self.size as f32,
@@ -635,7 +554,7 @@ impl Texcoord {
     #[inline]
     pub fn to_f64(self) -> Texcoord64 {
         Texcoord64 {
-            page: self.page,
+            page_id: self.page_id,
             min_x: self.min_x as f64 / self.size as f64,
             min_y: self.min_y as f64 / self.size as f64,
             max_x: self.max_x as f64 / self.size as f64,
@@ -646,7 +565,7 @@ impl Texcoord {
 
 /// An element coordinate representing `f32` position.
 ///
-/// - `page`: A page index of texture.
+/// - `page_id`: A page index of texture.
 /// - `min_x`: A minimum x position (normalized).
 /// - `min_y`: A minimum y position (normalized).
 /// - `max_x`: A maximum x position (normalized).
@@ -655,7 +574,7 @@ impl Texcoord {
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Texcoord32 {
-    pub page: u32,
+    pub page_id: usize,
     pub min_x: f32,
     pub min_y: f32,
     pub max_x: f32,
@@ -671,7 +590,7 @@ impl From<Texcoord> for Texcoord32 {
 
 /// An element coordinate representing `f64` position.
 ///
-/// - `page`: A page index of texture.
+/// - `page_id`: A page index of texture.
 /// - `min_x`: A minimum x position (normalized).
 /// - `min_y`: A minimum y position (normalized).
 /// - `max_x`: A maximum x position (normalized).
@@ -680,7 +599,7 @@ impl From<Texcoord> for Texcoord32 {
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Texcoord64 {
-    pub page: u32,
+    pub page_id: usize,
     pub min_x: f64,
     pub min_y: f64,
     pub max_x: f64,
@@ -696,39 +615,25 @@ impl From<Texcoord> for Texcoord64 {
 
 /// An error type for texture atlas generation.
 ///
-/// - `ZeroMaxPageCount`: `max_page_count` is zero.
 /// - `InvalidSize(size)`: `size` is not power of two.
 /// - `InvalidBlockSize(block_size)`: `block_size` is not power of two.
-/// - `ZeroEntry`: `entries` is empty.
-/// - `Packing(err)`: Packing error occurred.
-///
-/// See the [RectanglePackError](rectangle_pack::RectanglePackError) for details.
+/// - `Packing`: Packing error occurred.
 #[derive(Debug)]
 pub enum AtlasError {
-    ZeroMaxPageCount,
     InvalidSize(u32),
     InvalidBlockSize(u32),
-    ZeroEntry,
-    Packing(rectangle_pack::RectanglePackError),
+    Packing,
 }
 
 impl fmt::Display for AtlasError {
     #[rustfmt::skip]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            AtlasError::ZeroMaxPageCount => write!(f, "max page count is zero."),
             AtlasError::InvalidSize(size) => write!(f, "size is not power of two: {}.", size),
             AtlasError::InvalidBlockSize(block_size) => write!(f, "block size is not power of two: {}.", block_size),
-            AtlasError::ZeroEntry => write!(f, "entry is empty."),
-            AtlasError::Packing(err) => err.fmt(f),
+            AtlasError::Packing => write!(f, "packing error occurred. entry width and/or height is too large."),
         }
     }
 }
 
 impl error::Error for AtlasError {}
-
-impl From<rectangle_pack::RectanglePackError> for AtlasError {
-    fn from(value: rectangle_pack::RectanglePackError) -> Self {
-        AtlasError::Packing(value)
-    }
-}

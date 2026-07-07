@@ -6,7 +6,6 @@ use image_atlas::*;
 #[test]
 fn usage() {
     let atlas = create_atlas(&AtlasDescriptor {
-        max_page_count: 2,
         size: 2048,
         mip: AtlasMipOption::MipWithBlock(AtlasMipFilter::Lanczos3, 32),
         entries: &[
@@ -35,7 +34,6 @@ fn usage() {
 #[ignore = "This test writes image files to file system."]
 fn write_image() {
     let atlas = create_atlas(&AtlasDescriptor {
-        max_page_count: 2,
         size: 2048,
         mip: AtlasMipOption::MipWithBlock(AtlasMipFilter::Lanczos3, 32),
         entries: &[
@@ -120,7 +118,6 @@ fn result_equality() {
     ];
 
     let atlas0 = create_atlas(&AtlasDescriptor {
-        max_page_count: 2,
         size: 2048,
         mip: AtlasMipOption::NoMip,
         entries,
@@ -128,7 +125,6 @@ fn result_equality() {
     .unwrap();
 
     let atlas1 = create_atlas(&AtlasDescriptor {
-        max_page_count: 2,
         size: 2048,
         mip: AtlasMipOption::NoMipWithPadding(8),
         entries,
@@ -136,7 +132,6 @@ fn result_equality() {
     .unwrap();
 
     let atlas2 = create_atlas(&AtlasDescriptor {
-        max_page_count: 2,
         size: 2048,
         mip: AtlasMipOption::Mip(AtlasMipFilter::Nearest),
         entries,
@@ -144,7 +139,6 @@ fn result_equality() {
     .unwrap();
 
     let atlas3 = create_atlas(&AtlasDescriptor {
-        max_page_count: 2,
         size: 2048,
         mip: AtlasMipOption::MipWithPadding(AtlasMipFilter::Nearest, 8),
         entries,
@@ -152,7 +146,6 @@ fn result_equality() {
     .unwrap();
 
     let atlas4 = create_atlas(&AtlasDescriptor {
-        max_page_count: 2,
         size: 2048,
         mip: AtlasMipOption::MipWithBlock(AtlasMipFilter::Lanczos3, 32),
         entries,
@@ -166,7 +159,7 @@ fn result_equality() {
             .texcoords
             .iter()
             .map(|texcoord| {
-                let texture = &atlas.textures[texcoord.page as usize];
+                let texture = &atlas.textures[texcoord.page_id];
                 let image = &texture.mip_maps[0];
                 let x = texcoord.min_x;
                 let y = texcoord.min_y;
@@ -194,7 +187,6 @@ fn result_equality() {
 #[test]
 fn page_minimizing() {
     let atlas = create_atlas(&AtlasDescriptor {
-        max_page_count: 2,
         size: 2048,
         mip: AtlasMipOption::MipWithBlock(AtlasMipFilter::Lanczos3, 32),
         entries: &[
@@ -232,7 +224,6 @@ fn page_minimizing() {
 #[test]
 fn page_additional() {
     let atlas = create_atlas(&AtlasDescriptor {
-        max_page_count: 2,
         size: 1024,
         mip: AtlasMipOption::MipWithBlock(AtlasMipFilter::Lanczos3, 32),
         entries: &[
@@ -268,5 +259,5 @@ fn page_additional() {
     })
     .unwrap();
 
-    assert_eq!(atlas.page_count, 2);
+    assert_eq!(atlas.page_count, 1);
 }

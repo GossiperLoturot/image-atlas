@@ -1,40 +1,20 @@
 // Offline packing algorithm
 // MAXRECTS-BSSF-BBF-DESCSS (by J. Jylänki, “A Thousand Ways to Pack the Bin - A Practical Approach to Two-Dimensional Rectangle Bin Packing”.)
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RequestRect {
-    pub id: usize,
-    pub width: i32,
-    pub height: i32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Rect {
-    pub x: i32,
-    pub y: i32,
-    pub width: i32,
-    pub height: i32,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OccupiedRect {
-    pub id: usize,
-    pub rect: Rect,
-    pub transpose: bool,
-}
+use super::{RequestRect, Rect, OccupiedRect, Bin};
 
 #[derive(Debug, Clone)]
-pub struct Bin {
-    pub width: i32,
-    pub height: i32,
+struct InternalBin {
+    width: u32,
+    height: u32,
     free_rects: Vec<Rect>,
     _swap: Vec<Rect>,
-    pub occupied_rects: Vec<OccupiedRect>,
+    occupied_rects: Vec<OccupiedRect>,
 }
 
-impl Bin {
-    fn new(width: i32, height: i32) -> Self {
-        Bin {
+impl InternalBin {
+    fn new(width: u32, height: u32) -> Self {
+        Self {
             width,
             height,
             free_rects: vec![Rect { x: 0, y: 0, width, height }],
@@ -98,39 +78,39 @@ impl Bin {
 }
 
 // DESCSS (Descending Short Side)
-fn cmp_by_descss(a: (i32, i32), b: (i32, i32)) -> std::cmp::Ordering {
-    let short_a = i32::min(a.0, a.1);
-    let short_b = i32::min(b.0, b.1);
+fn cmp_by_descss(a: (u32, u32), b: (u32, u32)) -> std::cmp::Ordering {
+    let short_a = u32::min(a.0, a.1);
+    let short_b = u32::min(b.0, b.1);
     if short_a == short_b {
-        let long_a = i32::max(a.0, a.1);
-        let long_b = i32::max(b.0, b.1);
-        i32::cmp(&long_b, &long_a)
+        let long_a = u32::max(a.0, a.1);
+        let long_b = u32::max(b.0, b.1);
+        u32::cmp(&long_b, &long_a)
     } else {
-        i32::cmp(&short_b, &short_a)
+        u32::cmp(&short_b, &short_a)
     }
 }
 
 // BSSF (Best Short Side Fit)
 // greater is better, lesser is worse.
-fn cmp_by_bssf(x: (i32, i32), a: (i32, i32), b: (i32, i32)) -> std::cmp::Ordering {
+fn cmp_by_bssf(x: (u32, u32), a: (u32, u32), b: (u32, u32)) -> std::cmp::Ordering {
     let in_a = a.0 >= x.0 && a.1 >= x.1;
     let in_b = b.0 >= x.0 && b.1 >= x.1;
     if in_a && in_b {
-        let short_a = i32::min(a.0 - x.0, a.1 - x.1);
-        let short_b = i32::min(b.0 - x.0, b.1 - x.1);
+        let short_a = u32::min(a.0 - x.0, a.1 - x.1);
+        let short_b = u32::min(b.0 - x.0, b.1 - x.1);
         if short_a == short_b {
-            let long_a = i32::max(a.0 - x.0, a.1 - x.1);
-            let long_b = i32::max(b.0 - x.0, b.1 - x.1);
-            i32::cmp(&long_b, &long_a)
+            let long_a = u32::max(a.0 - x.0, a.1 - x.1);
+            let long_b = u32::max(b.0 - x.0, b.1 - x.1);
+            u32::cmp(&long_b, &long_a)
         } else {
-            i32::cmp(&short_b, &short_a)
+            u32::cmp(&short_b, &short_a)
         }
     } else {
         bool::cmp(&in_a, &in_b)
     }
 }
 
-pub fn solve(requests: &[RequestRect], bin_width: i32, bin_height: i32) -> Option<Vec<Bin>> {
+pub fn solve(requests: &[RequestRect], bin_width: u32, bin_height: u32, allow_transpose: bool) -> Option<Vec<Bin>> {
     let mut requests = requests.to_vec();
 
     // sort by DESCSS
@@ -140,12 +120,13 @@ pub fn solve(requests: &[RequestRect], bin_width: i32, bin_height: i32) -> Optio
         cmp_by_descss(a, b)
     });
 
-    let mut bins: Vec<Bin> = vec![Bin::new(bin_width, bin_height)];
+    let mut bins = vec![InternalBin::new(bin_width, bin_height)];
     for request in requests {
         // get argmax_{F} BSSF-score(F)
         let all_free_rects = bins.iter().enumerate().flat_map(|(bin_idx, bin)| {
             bin.free_rects.iter().enumerate().flat_map(move |(free_idx, free_rect)| {
-                [false, true].iter().map(move |transpose| ((bin_idx, free_idx), (free_rect, *transpose)))
+                let transposes = if allow_transpose { [false, true].as_slice() } else { [false].as_slice() };
+                transposes.iter().map(move |transpose| ((bin_idx, free_idx), (free_rect, *transpose)))
             })
         });
         let ((bin_idx, _), (free_rect, transpose)) = all_free_rects.max_by(|(_, (free_rect_a, t_a)), (_, (free_rect_b, t_b))| {
@@ -166,9 +147,12 @@ pub fn solve(requests: &[RequestRect], bin_width: i32, bin_height: i32) -> Optio
 
         // new bin if last bin is used
         if bin_idx == bins.len() - 1 {
-            bins.push(Bin::new(bin_width, bin_height));
+            bins.push(InternalBin::new(bin_width, bin_height));
         }
     }
     bins.pop(); // remove last bin because it must be empty
+    let bins = bins.into_iter()
+        .map(|bin| Bin { width: bin.width, height: bin.height, occupied_rects: bin.occupied_rects })
+        .collect::<Vec<_>>();
     Some(bins)
 }
