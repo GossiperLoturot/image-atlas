@@ -1,6 +1,3 @@
-// Offline packing algorithm
-// existing crate (rectangle-pack)
-
 use super::{RequestRect, Rect, OccupiedRect, Bin};
 
 #[derive(Debug, Clone)]
@@ -20,6 +17,9 @@ impl InternalBin {
     }
 }
 
+/// Offline packing algorithm.
+///
+/// by rectangle-pack crate.
 pub fn solve(requests: &[RequestRect], bin_width: u32, bin_height: u32, max_bin_len: usize) -> Option<Vec<Bin>> {
     let mut rects = rectangle_pack::GroupedRectsToPlace::<_, ()>::new();
     for (i, entry) in requests.iter().enumerate() {

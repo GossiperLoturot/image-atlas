@@ -1,6 +1,3 @@
-// Online packing algorithm
-// SKYLINE-BL-WM-BNF (by J. Jylänki, “A Thousand Ways to Pack the Bin - A Practical Approach to Two-Dimensional Rectangle Bin Packing”.)
-
 use super::{RequestRect, Rect, OccupiedRect, Bin};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -154,6 +151,9 @@ fn cmp_by_bssf(x: (u32, u32), a: (u32, u32), b: (u32, u32)) -> std::cmp::Orderin
     u32::cmp(&short_b, &short_a)
 }
 
+/// Online packing algorithm.
+///
+/// SKYLINE-BL-WM-BNF (by J. Jylänki, "A Thousand Ways to Pack the Bin - A Practical Approach to Two-Dimensional Rectangle Bin Packing".)
 pub fn solve(requests: &[RequestRect], bin_width: u32, bin_height: u32, allow_transpose: bool) -> Option<Vec<Bin>> {
     let mut bins: Vec<InternalBin> = vec![InternalBin::new(bin_width, bin_height)];
 

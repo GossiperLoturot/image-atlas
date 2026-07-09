@@ -1,6 +1,3 @@
-// Offline packing algorithm
-// MAXRECTS-BSSF-BBF-DESCSS (by J. Jylänki, “A Thousand Ways to Pack the Bin - A Practical Approach to Two-Dimensional Rectangle Bin Packing”.)
-
 use super::{RequestRect, Rect, OccupiedRect, Bin};
 
 #[derive(Debug, Clone)]
@@ -110,6 +107,9 @@ fn cmp_by_bssf(x: (u32, u32), a: (u32, u32), b: (u32, u32)) -> std::cmp::Orderin
     }
 }
 
+/// Offline packing algorithm.
+///
+/// MAXRECTS-BSSF-BBF-DESCSS (by J. Jylänki, "A Thousand Ways to Pack the Bin - A Practical Approach to Two-Dimensional Rectangle Bin Packing".)
 pub fn solve(requests: &[RequestRect], bin_width: u32, bin_height: u32, allow_transpose: bool) -> Option<Vec<Bin>> {
     let mut requests = requests.to_vec();
 

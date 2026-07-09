@@ -1,13 +1,14 @@
 use std::{fs, path};
 
 use image::GenericImageView;
-use image_atlas::*;
+
+use image_atlas::image::*;
 
 #[test]
 fn usage() {
     let atlas = create_atlas(&AtlasDescriptor {
         size: 2048,
-        mip: AtlasMipOption::MipWithBlock(AtlasMipFilter::Lanczos3, 32),
+        mip: AtlasMipOption::Mip(AtlasPadding::Block(32), image::imageops::FilterType::Lanczos3),
         entries: &[
             AtlasEntry {
                 texture: image::RgbImage::new(512, 512),
@@ -18,6 +19,7 @@ fn usage() {
                 mip: AtlasEntryMipOption::Clamp,
             },
         ],
+        algorithm: AtlasAlgorithm::Offline,
     })
     .unwrap();
 
@@ -35,7 +37,7 @@ fn usage() {
 fn write_image() {
     let atlas = create_atlas(&AtlasDescriptor {
         size: 2048,
-        mip: AtlasMipOption::MipWithBlock(AtlasMipFilter::Lanczos3, 32),
+        mip: AtlasMipOption::Mip(AtlasPadding::Block(32), image::imageops::FilterType::Lanczos3),
         entries: &[
             AtlasEntry {
                 texture: image::RgbImage::from_fn(512, 512, |_, _| image::Rgb([255, 0, 0])),
@@ -62,6 +64,7 @@ fn write_image() {
                 mip: AtlasEntryMipOption::Mirror,
             },
         ],
+        algorithm: AtlasAlgorithm::Offline,
     })
     .unwrap();
 
@@ -119,36 +122,49 @@ fn result_equality() {
 
     let atlas0 = create_atlas(&AtlasDescriptor {
         size: 2048,
-        mip: AtlasMipOption::NoMip,
+        mip: AtlasMipOption::NoMip(AtlasPadding::Padding(0)),
         entries,
+        algorithm: AtlasAlgorithm::Offline,
     })
     .unwrap();
 
     let atlas1 = create_atlas(&AtlasDescriptor {
         size: 2048,
-        mip: AtlasMipOption::NoMipWithPadding(8),
+        mip: AtlasMipOption::NoMip(AtlasPadding::Padding(8)),
         entries,
+        algorithm: AtlasAlgorithm::Offline,
     })
     .unwrap();
 
     let atlas2 = create_atlas(&AtlasDescriptor {
         size: 2048,
-        mip: AtlasMipOption::Mip(AtlasMipFilter::Nearest),
+        mip: AtlasMipOption::NoMip(AtlasPadding::Block(8)),
         entries,
+        algorithm: AtlasAlgorithm::Offline,
     })
     .unwrap();
 
     let atlas3 = create_atlas(&AtlasDescriptor {
         size: 2048,
-        mip: AtlasMipOption::MipWithPadding(AtlasMipFilter::Nearest, 8),
+        mip: AtlasMipOption::Mip(AtlasPadding::Padding(0), image::imageops::FilterType::Nearest),
         entries,
+        algorithm: AtlasAlgorithm::Offline,
     })
     .unwrap();
 
     let atlas4 = create_atlas(&AtlasDescriptor {
         size: 2048,
-        mip: AtlasMipOption::MipWithBlock(AtlasMipFilter::Lanczos3, 32),
+        mip: AtlasMipOption::Mip(AtlasPadding::Padding(8), image::imageops::FilterType::Nearest),
         entries,
+        algorithm: AtlasAlgorithm::Offline,
+    })
+    .unwrap();
+
+    let atlas5 = create_atlas(&AtlasDescriptor {
+        size: 2048,
+        mip: AtlasMipOption::Mip(AtlasPadding::Block(8), image::imageops::FilterType::Nearest),
+        entries,
+        algorithm: AtlasAlgorithm::Offline,
     })
     .unwrap();
 
@@ -175,12 +191,14 @@ fn result_equality() {
     let views2 = extract_view(&atlas2);
     let views3 = extract_view(&atlas3);
     let views4 = extract_view(&atlas4);
+    let views5 = extract_view(&atlas5);
 
     for i in 0..entries.len() {
         assert!(views0[i].pixels().eq(views1[i].pixels()));
         assert!(views0[i].pixels().eq(views2[i].pixels()));
         assert!(views0[i].pixels().eq(views3[i].pixels()));
         assert!(views0[i].pixels().eq(views4[i].pixels()));
+        assert!(views0[i].pixels().eq(views5[i].pixels()));
     }
 }
 
@@ -188,7 +206,7 @@ fn result_equality() {
 fn page_minimizing() {
     let atlas = create_atlas(&AtlasDescriptor {
         size: 2048,
-        mip: AtlasMipOption::MipWithBlock(AtlasMipFilter::Lanczos3, 32),
+        mip: AtlasMipOption::Mip(AtlasPadding::Block(32), image::imageops::FilterType::Lanczos3),
         entries: &[
             AtlasEntry {
                 texture: image::RgbImage::from_fn(512, 512, |_, _| image::Rgb([255, 0, 0])),
@@ -215,6 +233,7 @@ fn page_minimizing() {
                 mip: AtlasEntryMipOption::Mirror,
             },
         ],
+        algorithm: AtlasAlgorithm::Offline,
     })
     .unwrap();
 
@@ -225,7 +244,7 @@ fn page_minimizing() {
 fn page_additional() {
     let atlas = create_atlas(&AtlasDescriptor {
         size: 1024,
-        mip: AtlasMipOption::MipWithBlock(AtlasMipFilter::Lanczos3, 32),
+        mip: AtlasMipOption::Mip(AtlasPadding::Block(32), image::imageops::FilterType::Lanczos3),
         entries: &[
             AtlasEntry {
                 texture: image::RgbImage::from_fn(512, 512, |_, _| image::Rgb([255, 0, 0])),
@@ -256,6 +275,7 @@ fn page_additional() {
                 mip: AtlasEntryMipOption::Mirror,
             },
         ],
+        algorithm: AtlasAlgorithm::Offline,
     })
     .unwrap();
 
