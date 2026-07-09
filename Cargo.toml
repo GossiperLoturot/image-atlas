@@ -10,9 +10,6 @@ license = "MIT"
 keywords = ["image", "texture", "sprite", "atlas", "packer"]
 categories = ["graphics", "game-development"]
 
-[features]
-default = ["image", "rectangle-pack"]
-
 [dependencies.image]
 version = "0.25"
 optional = true
