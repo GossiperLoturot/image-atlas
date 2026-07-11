@@ -17,9 +17,19 @@ impl InternalBin {
     }
 }
 
-/// Offline packing algorithm.
+/// Solves the rectangle packing problem using the specialized `rectangle-pack` crate backend.
+/// This method acts as a bridge to the advanced multi-bin packing features provided by the `rectangle-pack` crate.
+/// It leverages its internal heuristics to distribute elements efficiently across multiple target surfaces.
 ///
-/// by rectangle-pack crate.
+/// # Arguments
+/// * `requests` - A slice of target rectangle sizes to pack.
+/// * `bin_width` - The fixed width of the generated atlas bins/pages.
+/// * `bin_height` - The fixed height of the generated atlas bins/pages.
+/// * `allow_transpose` - If `true`, the solver can rotate rectangles by 90 degrees if it results in a more optimal fit.
+///
+/// # Returns
+/// Returns `Some(Vec<Bin>)` containing the packed layout distributed into one or more bins.
+/// Returns `None` if any individual rectangle is too large to fit into the specified bin dimensions.
 pub fn solve(requests: &[RequestRect], bin_width: u32, bin_height: u32, max_bin_len: usize) -> Option<Vec<Bin>> {
     let mut rects = rectangle_pack::GroupedRectsToPlace::<_, ()>::new();
     for (i, entry) in requests.iter().enumerate() {

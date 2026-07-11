@@ -1,62 +1,27 @@
-//! # image-atlas image
-//!
-//! This library provides a general-purpose texture atlas generator with a focus on ease of use and simplicity.
-//!
-//! There are multiple generation methods and mip map options.
-//!
-//! - No padding between elements
-//! - With padding between elements
-//! - With smart padding between elements for mip map generation.
-//!
-//! This library uses `image` crate for image processing.
-//!
-//! # Examples
-//!
-//! ```rust
-//! use image_atlas::image::*;
-//!
-//! let atlas = create_atlas(&AtlasDescriptor {
-//!     size: 2048,
-//!     mip: AtlasMipOption::Mip(AtlasPadding::Block(32), image::imageops::FilterType::Lanczos3),
-//!     entries: &[AtlasEntry {
-//!         texture: image::RgbImage::new(512, 512),
-//!         mip: AtlasEntryMipOption::Clamp,
-//!     }],
-//!     algorithm: AtlasAlgorithm::Offline,
-//! })
-//! .unwrap();
-//!
-//! let texcoord = &atlas.texcoords[0];
-//! let texture = &atlas.textures[texcoord.page_id].mip_maps[0];
-//! ```
-
 use std::{error, fmt};
 
 use crate::{RequestRect, solve_offline, solve_online, Bin};
 
-/// A packing algorithm for texture atlas generation.
-///
-/// - `Offline`: Offline packing algorithm (default).
-/// - `Online`: Online packing algorithm. faster than offline packing algorithm, but may not be optimal.
+/// The packing algorithm used for texture atlas generation.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AtlasAlgorithm {
+    /// Offline packing algorithm (default). produces a more optimal layout.
     #[default]
     Offline,
+    /// Online packing algorithm. Faster than the offline algorithm, but the resulting layout may not be optimal.
     Online,
 }
 
-/// A padding type.
-///
-/// - `None`: no padding (default).
-/// - `Padding(padding size)`: padding with width.
-/// - `Block(block size)`: padding with block size. block size must be power of two.
+/// The padding strategy applied between texture entries.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AtlasPadding {
+    /// No padding or a fixed pixel padding width.
     Padding(u32),
+    /// Grid/block-based padding. The block size must be a power of two.
     Block(u32),
 }
 
@@ -66,15 +31,14 @@ impl Default for AtlasPadding {
     }
 }
 
-/// A mip map method using by texture atlas generation.
-///
-/// - `NoMip(padding)`: No mip map generation with padding (default).
-/// - `Mip(padding, filter)`: Mip map generation with padding.
+/// The mipmap generation option for the texture atlas.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AtlasMipOption {
+    /// Do not generate mipmaps. Uses the specified padding strategy.
     NoMip(AtlasPadding),
+    /// Generate mipmaps using the specified padding strategy and sampling filter.
     Mip(AtlasPadding, image::imageops::FilterType),
 }
 
@@ -84,73 +48,71 @@ impl Default for AtlasMipOption {
     }
 }
 
-/// A tiling method using by texture atlas generation.
-///
-/// - `Clamp`: No tiling (default).
-/// - `Repeat`: Repeat tiling.
-/// - `Mirror`: Mirror tiling.
+/// The texture wrapping/tiling behavior used during padding resampling.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub enum AtlasEntryMipOption {
+    // Clamp to edge. Pixels outside the texture boundaries take the color of the edge pixels.
     #[default]
     Clamp,
+    /// Repeat the texture horizontally and vertically.
     Repeat,
+    /// Repeat the texture, but flip it horizontally and vertically at every integer boundary.
     Mirror,
 }
 
-/// A texture atlas generation entry description.
-///
-/// - `texture`: A input texture.
-/// - `mip`: A mip map tiling option.
+/// An individual texture entry configuration to be packed into the atlas.
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct AtlasEntry<I: image::GenericImageView> {
+    /// The source image.
     pub texture: I,
+    /// The tiling/wrapping behavior used when bleeding into the padding space.
     pub mip: AtlasEntryMipOption,
 }
 
-/// A texture atlas generation description.
-///
-/// - `size`: A texture width and height (same width and height).
-/// - `mip`: A mip map method option.
-/// - `entries`: A input texture entries.
-/// - `algorithm`: A packing algorithm option.
+/// Configuration descriptor for generating a texture atlas.
 #[derive(Clone, PartialEq, Eq, Default, Debug)]
 pub struct AtlasDescriptor<'a, I: image::GenericImageView> {
+    /// The width and height of the generated atlas page (pages are always square).
     pub size: u32,
+    /// The mipmap configuration and sampling settings.
     pub mip: AtlasMipOption,
+    /// A slice of image entries to pack into the atlas.
     pub entries: &'a [AtlasEntry<I>],
+    /// The bin-packing algorithm to use.
     pub algorithm: AtlasAlgorithm,
 }
 
-/// Creates a new texture atlas.
+/// Creates a new texture atlas from the provided descriptor.
 ///
 /// # Errors
 ///
-/// Returns an error if:
-/// - `size` is not power of two.
-/// - `block_size` is not power of two.
-/// - `entries` is empty.
-/// - Packing error occurred.
-///
-/// See the [AtlasError](AtlasError) for details.
+/// Returns an [`AtlasError`] if:
+/// - Mipmapping is enabled but `size` is not a power of two ([`AtlasError::InvalidSize`]).
+/// - [`AtlasPadding::Block`] is used but the block size is not a power of two ([`AtlasError::InvalidBlockSize`]).
+/// - The packing algorithm fails to fit the textures into the specified size constraints ([`AtlasError::Packing`]).
 ///
 /// # Examples
 ///
 /// ```rust
 /// use image_atlas::image::*;
-///
-/// let atlas = create_atlas(&AtlasDescriptor {
+/// 
+/// let descriptor = &AtlasDescriptor {
 ///     size: 2048,
 ///     mip: AtlasMipOption::Mip(AtlasPadding::Block(32), image::imageops::FilterType::Lanczos3),
 ///     entries: &[AtlasEntry {
-///         texture: image::RgbImage::new(512, 512),
+///         texture: image::RgbImage::new(512, 512),  // Your texture here.
 ///         mip: AtlasEntryMipOption::Clamp,
 ///     }],
 ///     algorithm: AtlasAlgorithm::Offline,
-/// })
-/// .unwrap();
+/// };
+/// 
+/// let atlas = create_atlas(&descriptor).expect("Failed to generate texture atlas");
+/// 
+/// let texcoord = &atlas.texcoords[0];
+/// let texture = &atlas.textures[texcoord.page_id].mip_maps[0];
 /// ```
 #[rustfmt::skip]
 pub fn create_atlas<I>(desc: &AtlasDescriptor<'_, I>) -> Result<Atlas<I::Pixel>, AtlasError>
@@ -166,7 +128,6 @@ where
     }
 }
 
-#[inline]
 fn create_atlas_with_padding<I>(desc: &AtlasDescriptor<'_, I>) -> Result<Atlas<I::Pixel>, AtlasError>
 where
     I: image::GenericImage,
@@ -251,7 +212,6 @@ where
     })
 }
 
-#[inline]
 fn create_atlas_with_block<I>(desc: &AtlasDescriptor<'_, I>) -> Result<Atlas<I::Pixel>, AtlasError>
 where
     I: image::GenericImage,
@@ -406,19 +366,18 @@ where
     target
 }
 
-/// A result of texture atlas generation.
-///
-/// - `page_count`: A output texture count.
-/// - `size`: A output texture width and height (same width and height).
-/// - `mip_level_count`: A mip map count of output texture (1 is no mip map).
-/// - `textures`: A vec of output texture.
-/// - `texcoord`: A vec of texcoord in output texture (same order as `entries`).
+/// The generated texture atlas result.
 #[derive(Clone, Default)]
 pub struct Atlas<P: image::Pixel> {
+    /// The number of total texture pages generated.
     pub page_count: usize,
+    /// The width and height of each atlas page.
     pub size: u32,
+    /// The number of mipmap levels per texture (1 means no mipmaps).
     pub mip_level_count: u32,
+    /// The generated target textures container.
     pub textures: Vec<Texture<P>>,
+    /// The calculated texture coordinates mapped to the input entries in the same order.
     pub texcoords: Vec<Texcoord>,
 }
 
@@ -438,21 +397,20 @@ where
     }
 }
 
-/// A output texture entry of texture atlas.
-///
-/// - `size`: A output texture width and height (same width and height).
-/// - `mip_level_count`: A mip map count of output texture (1 is no mip map).
-/// - `mip_maps`: A vec of mip map.
+/// A container representing an individual output texture layer within the atlas.
 #[derive(Clone, Default)]
 pub struct Texture<P: image::Pixel> {
+    /// The width and height of the base texture level.
     pub size: u32,
+    /// The total number of generated mipmap levels.
     pub mip_level_count: u32,
+    /// A collection of buffers representing each mipmap level.
     pub mip_maps: Vec<image::ImageBuffer<P, Vec<P::Subpixel>>>,
 }
 
 impl<P: image::Pixel> Texture<P> {
     #[inline]
-    pub fn new(size: u32, mip_level_count: u32) -> Self {
+    fn new(size: u32, mip_level_count: u32) -> Self {
         let mip_maps = (0..mip_level_count)
             .map(|mip_level| size >> mip_level)
             .map(|size| image::ImageBuffer::new(size, size))
@@ -480,29 +438,29 @@ where
     }
 }
 
-/// An element coordinate representing `u32` position.
+/// Pixel-space texture coordinates representing the bounding box of a packed entry.
 ///
-/// - `page_id`: A page index of texture.
-/// - `min_x`: A minimum x position.
-/// - `min_y`: A minimum y position.
-/// - `max_x`: A maximum x position.
-/// - `max_y`: A maximum y position.
-///
-/// `to_f32` and `to_f64` methods are provided for normalized texcoord.
+/// Use [`Texcoord::to_f32`] or [`Texcoord::to_f64`] to convert these to normalized UV coordinates.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Texcoord {
+    /// The page index inside the [`Atlas::textures`] array.
     pub page_id: usize,
+    /// The minimum X boundary in pixel units.
     pub min_x: u32,
+    /// The minimum Y boundary in pixel units.
     pub min_y: u32,
+    /// The maximum X boundary in pixel units.
     pub max_x: u32,
+    /// The maximum Y boundary in pixel units.
     pub max_y: u32,
+    /// The total width/height size of the page (used for normalization).
     pub size: u32,
 }
 
 impl Texcoord {
-    /// Returns a normalized texcoord using f32.
+    /// Converts pixel-space coordinates into normalized `f32` UV coordinates.
     #[inline]
     pub fn to_f32(self) -> Texcoord32 {
         Texcoord32 {
@@ -514,7 +472,7 @@ impl Texcoord {
         }
     }
 
-    /// Returns a normalized texcoord using f64.
+    /// Converts pixel-space coordinates into normalized `f64` UV coordinates.
     #[inline]
     pub fn to_f64(self) -> Texcoord64 {
         Texcoord64 {
@@ -527,21 +485,20 @@ impl Texcoord {
     }
 }
 
-/// An element coordinate representing `f32` position.
-///
-/// - `page_id`: A page index of texture.
-/// - `min_x`: A minimum x position (normalized).
-/// - `min_y`: A minimum y position (normalized).
-/// - `max_x`: A maximum x position (normalized).
-/// - `max_y`: A maximum y position (normalized).
+/// Normalized 0.0 to 1.0 texture coordinates using `f32`.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Texcoord32 {
+    /// The page index inside the [`Atlas::textures`] array.
     pub page_id: usize,
+    /// The minimum U/X position (normalized).
     pub min_x: f32,
+    /// The minimum V/Y position (normalized).
     pub min_y: f32,
+    /// The maximum U/X position (normalized).
     pub max_x: f32,
+    /// The maximum V/Y position (normalized).
     pub max_y: f32,
 }
 
@@ -552,21 +509,20 @@ impl From<Texcoord> for Texcoord32 {
     }
 }
 
-/// An element coordinate representing `f64` position.
-///
-/// - `page_id`: A page index of texture.
-/// - `min_x`: A minimum x position (normalized).
-/// - `min_y`: A minimum y position (normalized).
-/// - `max_x`: A maximum x position (normalized).
-/// - `max_y`: A maximum y position (normalized).
+/// Normalized 0.0 to 1.0 texture coordinates using `f64`.
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Default, Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Texcoord64 {
+    /// The page index inside the [`Atlas::textures`] array.
     pub page_id: usize,
+    /// The minimum U/X position (normalized).
     pub min_x: f64,
+    /// The minimum V/Y position (normalized).
     pub min_y: f64,
+    /// The maximum U/X position (normalized).
     pub max_x: f64,
+    /// The maximum V/Y position (normalized).
     pub max_y: f64,
 }
 
@@ -577,15 +533,14 @@ impl From<Texcoord> for Texcoord64 {
     }
 }
 
-/// An error type for texture atlas generation.
-///
-/// - `InvalidSize(size)`: `size` is not power of two.
-/// - `InvalidBlockSize(block_size)`: `block_size` is not power of two.
-/// - `Packing`: Packing error occurred.
+/// Errors that can occur during the texture atlas generation process.
 #[derive(Debug)]
 pub enum AtlasError {
+    /// The requested atlas size is not a power of two. Contains the invalid size value.
     InvalidSize(u32),
+    /// The requested padding block size is not a power of two. Contains the invalid block size value.
     InvalidBlockSize(u32),
+    /// The packing solver failed. This usually means an entry's dimension is too large to fit into the specified atlas size.
     Packing,
 }
 

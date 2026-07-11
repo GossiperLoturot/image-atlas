@@ -21,18 +21,17 @@ It leverages the popular [`image`](https://crates.io/crates/image) crate for ima
 
 # Installation
 
-Add `image-atlas` to your `Cargo.toml` dependencies.
-Make sure to enable the `image` feature for image loading and processing support:
+Add `image-atlas` to your `Cargo.toml` dependencies:
 
 ```bash
-cargo add image-atlas --features image
+cargo add image-atlas
 ```
 
 Or manually add it to your Cargo.toml:
 
 ```toml
 [dependencies]
-image-atlas = { version = "0.5", features = ["image"] }
+image-atlas = "0.5"
 ```
 
 # Quick Start
@@ -40,23 +39,59 @@ image-atlas = { version = "0.5", features = ["image"] }
 Here is a quick example of how to pack textures using the offline algorithm with mipmapping enabled:
 
 ```rust
-use image_atlas::*;
+use image_atlas::image::*;
 
-let descriptor = create_atlas(&AtlasDescriptor {
-    max_page_count: 8,
+let descriptor = &AtlasDescriptor {
     size: 2048,
-    mip: AtlasMipOption::Mip(AtlasPadding::Block(32), AtlasMipFilter::Lanczos3),
+    mip: AtlasMipOption::Mip(AtlasPadding::Block(32), image::imageops::FilterType::Lanczos3),
     entries: &[AtlasEntry {
         texture: image::RgbImage::new(512, 512),  // Your texture here.
         mip: AtlasEntryMipOption::Clamp,
     }],
     algorithm: AtlasAlgorithm::Offline,
-});
+};
 
 let atlas = create_atlas(&descriptor).expect("Failed to generate texture atlas");
 
 let texcoord = &atlas.texcoords[0];
-let texture = &atlas.textures[texcoord.page as usize].mip_maps[0];
+let texture = &atlas.textures[texcoord.page_id].mip_maps[0];
+```
+
+Here is another example of how to pack a set of rectangle requests into one or more bins using the offline solver.
+This is not dependent on the `image` feature and can be used for any rectangle packing scenario:
+
+```rust
+use image_atlas::{RequestRect, solve_offline, Bin};
+
+let requests = vec![
+    RequestRect { id: 0, width: 256, height: 256 },
+    RequestRect { id: 1, width: 128, height: 256 },
+    RequestRect { id: 2, width: 300, height: 100 },
+    RequestRect { id: 3, width: 64,  height: 64  },
+];
+
+let bin_width = 512;
+let bin_height = 512;
+let allow_transpose = true; // Allow 90-degree rotation for better packing
+
+let bins = solve_offline(&requests, bin_width, bin_height, allow_transpose)
+    .expect("Failed to pack rectangles: One of the requests is larger than the bin size.");
+
+for (bin_idx, bin) in bins.iter().enumerate() {
+    println!("Page {}: {}x{}", bin_idx, bin.width, bin.height);
+    
+    for occupied in &bin.occupied_rects {
+        println!(
+            "  - Rectangle #{} placed at ({}, {}) with size {}x{} (Rotated: {})",
+            occupied.id,
+            occupied.rect.x,
+            occupied.rect.y,
+            occupied.rect.width,
+            occupied.rect.height,
+            occupied.transpose
+        );
+    }
+}
 ```
 
 # Algorithms

@@ -107,9 +107,20 @@ fn cmp_by_bssf(x: (u32, u32), a: (u32, u32), b: (u32, u32)) -> std::cmp::Orderin
     }
 }
 
-/// Offline packing algorithm.
+/// Solves the rectangle packing problem using an offline algorithm.
+/// It pre-sorts and evaluates all requests globally to achieve a significantly higher packing density than the online variant.
 ///
-/// MAXRECTS-BSSF-BBF-DESCSS (by J. Jylänki, "A Thousand Ways to Pack the Bin - A Practical Approach to Two-Dimensional Rectangle Bin Packing".)
+/// This solver implements the MAXRECTS-BSSF-BBF-DESCSS heuristics.
+///
+/// # Arguments
+/// * `requests` - A slice of target rectangle sizes to pack.
+/// * `bin_width` - The fixed width of the generated atlas bins/pages.
+/// * `bin_height` - The fixed height of the generated atlas bins/pages.
+/// * `allow_transpose` - If `true`, the solver can rotate rectangles by 90 degrees if it results in a more optimal fit.
+///
+/// # Returns
+/// Returns `Some(Vec<Bin>)` containing the packed layout distributed into one or more bins.
+/// Returns `None` if any individual rectangle is too large to fit into the specified bin dimensions.
 pub fn solve(requests: &[RequestRect], bin_width: u32, bin_height: u32, allow_transpose: bool) -> Option<Vec<Bin>> {
     let mut requests = requests.to_vec();
 
